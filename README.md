@@ -12,7 +12,7 @@ Install Visual Studio 2022 C++ Build Tools with the Windows SDK, then run PowerS
 powershell -NoProfile -ExecutionPolicy Bypass -File tracker/native/build.ps1
 ```
 
-The build writes `tracker/native/ListenAudio.exe`. This is the processor source shipped with Listen 1.5.0. Its audio code and DJgpt settings match Listen 1.4.1. The prebuilt executable's SHA-256 is recorded in the release notes.
+The build writes `tracker/native/ListenAudio.exe`. This is the processor source shipped with Listen 1.5.3. The visual analyzer reads the stereo PCM sent to the output. Audio processing, the DJgpt preset and buffering are unchanged. The prebuilt executable's SHA-256 is recorded in the release notes.
 
 FxSound DSP is based on upstream commit `4383180e02ff435d191f71220e8da41f9fa06951`. Local changes initialize the preset-list pointer and replace release-build error dialogs with logging. The Windows bridge supplies process capture, buffering, route restoration and the commands below.
 
@@ -37,7 +37,7 @@ While running, type one command per line on standard input.
 | `reset` | Reload the DJgpt preset |
 | `quit` | Stop and restore previous Spotify routes |
 
-Standard output contains one JSON object per line. `devices` messages describe output endpoints. `preset` messages describe frequency, gain and effect values. `audio` messages contain activity, sample rate, ten spectrum magnitudes and buffering telemetry. `error` messages contain a readable failure. Spectrum values describe the signal and carry no application code or listening history.
+Standard output contains one JSON object per line. `devices` messages describe output endpoints. `preset` messages describe frequency, gain and effect values. `audio` messages contain activity, sample rate, ten coarse spectrum magnitudes and buffering telemetry. Their `visualizer` object adds 64 logarithmic frequency bands, 128 pairs of waveform minima and maxima, RMS, peak amplitude and the age of the last analyzed buffer. The analyzer uses a 2,048-sample Hann window on each channel, preserving out-of-phase stereo energy. Analysis and roughly 60 reports per second run separately from audio rendering and routing checks. `error` messages contain a readable failure. Spectrum values describe the signal and carry no application code or listening history.
 
 Any client can send these commands and read the JSON output. The processor has no dependency on the Listen dashboard, database or updater. The included `tracker/native/check.py` is a separate command-line client that checks preset values, bypass, reset, buffering and route restoration. It briefly changes Spotify's audio route and restores it after the check.
 

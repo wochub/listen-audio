@@ -26,6 +26,7 @@
 #include <algorithm>
 #include "DfxDsp.h"
 #include "audioBuffer.h"
+#include "analyzer.h"
 #include "PolicyConfig.h"
 
 using Microsoft::WRL::ComPtr;
@@ -331,7 +332,7 @@ struct AudioScheduling {
 };
 
 struct AudioTelemetry {
-  std::atomic<float> spectrum[10]{}, frequencies[10]{}, gains[10]{}, effects[5]{};
+  std::atomic<float> frequencies[10]{}, gains[10]{}, effects[5]{};
   std::atomic<unsigned long long> dropped{0}, underruns{0}, renderUnderruns{0}, discontinuities{0};
   std::atomic<unsigned> queuedMs{0}, paddingMs{0}, routed{0};
   std::atomic<bool> presetChanged{false};
@@ -397,6 +398,7 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
   dsp->setMasterGain(0); dsp->setBalance(0); dsp->setNormalization(0); dsp->setVolumeLeveling(0); dsp->setFilterQ(1);
   loadPreset(*dsp, preset);
   AudioTelemetry telemetry;
+  Analyzer analyzer;
   auto reportPreset = [&] {
     for (int i = 0; i < 10; i++) { telemetry.frequencies[i] = dsp->getEqBandFrequency(i); telemetry.gains[i] = dsp->getEqBandBoostCut(i); }
     for (int i = 0; i < 5; i++) telemetry.effects[i] = dsp->getEffectValue(static_cast<DfxDsp::Effect>(i)) * 10;
@@ -452,6 +454,15 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
           telemetry.routed = static_cast<unsigned>(routing.saved.size());
           routeAt = now;
         }
+        Sleep(20);
+      }
+    } catch (...) { monitorError = std::current_exception(); restart = true; }
+    if (SUCCEEDED(initialized)) RoUninitialize();
+  });
+  std::thread reporter([&] {
+      ULONGLONG lastFrame = GetTickCount64();
+      while (monitoring && running) {
+        if (analyzer.read(rate)) lastFrame = GetTickCount64();
         if (telemetry.presetChanged.exchange(false)) {
           std::cout << "{\"type\":\"preset\",\"bands\":[";
           for (int i = 0; i < 10; i++) std::cout << (i ? "," : "") << "{\"frequency\":" << telemetry.frequencies[i].load() << ",\"gain\":" << telemetry.gains[i].load() << "}";
@@ -460,12 +471,18 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
           std::cout << "]}" << std::endl;
         }
         std::cout << "{\"type\":\"audio\",\"active\":true,\"capture\":\"spotify-process-tree\",\"pid\":" << sourcePid << ",\"processing\":" << (processing ? "true" : "false") << ",\"sampleRate\":" << rate << ",\"queuedMs\":" << telemetry.queuedMs << ",\"paddingMs\":" << telemetry.paddingMs << ",\"dropped\":" << telemetry.dropped << ",\"underruns\":" << telemetry.underruns << ",\"renderUnderruns\":" << telemetry.renderUnderruns << ",\"discontinuities\":" << telemetry.discontinuities << ",\"eventDriven\":true,\"mmcss\":" << (scheduling.priority ? "true" : "false") << ",\"routed\":" << telemetry.routed << ",\"bands\":[";
-        for (int i = 0; i < 10; i++) std::cout << (i ? "," : "") << telemetry.spectrum[i].load();
-        std::cout << "]}" << std::endl;
-        Sleep(65);
+        for (unsigned i = 0; i < 10; i++) {
+          float value = 0;
+          for (unsigned j = i * Analyzer::count / 10; j < (i + 1) * Analyzer::count / 10; j++) value = std::max(value, analyzer.bands[j]);
+          std::cout << (i ? "," : "") << value;
+        }
+        std::cout << "],\"visualizer\":{\"bands\":[";
+        for (unsigned i = 0; i < analyzer.bands.size(); i++) std::cout << (i ? "," : "") << analyzer.bands[i];
+        std::cout << "],\"waveform\":[";
+        for (unsigned i = 0; i < analyzer.waveform.size(); i++) std::cout << (i ? "," : "") << analyzer.waveform[i];
+        std::cout << "],\"rms\":" << analyzer.rms << ",\"peak\":" << analyzer.peak << ",\"ageMs\":" << GetTickCount64() - lastFrame << "}}" << std::endl;
+        Sleep(16);
       }
-    } catch (...) { monitorError = std::current_exception(); restart = true; }
-    if (SUCCEEDED(initialized)) RoUninitialize();
   });
   try {
     check(capture->Start(), "Start capture");
@@ -503,13 +520,11 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
         BYTE* outputData;
         check(sink->GetBuffer(available, &outputData), "Write headphones audio");
         buffer.read(reinterpret_cast<float*>(outputData), available, padding);
+        analyzer.push(reinterpret_cast<float*>(outputData), available);
         check(sink->ReleaseBuffer(available, 0), "Release headphones buffer");
       }
       const auto now = GetTickCount64();
       if (now - reportAt > 65) {
-        float bands[10]{};
-        dsp->getSpectrumBandValues(bands, 10);
-        for (int i = 0; i < 10; i++) telemetry.spectrum[i] = std::isfinite(bands[i]) ? std::clamp(bands[i], 0.0f, 1.0f) : 0;
         telemetry.queuedMs = static_cast<unsigned>(buffer.queued() * 1000 / rate);
         telemetry.paddingMs = (padding + available) * 1000 / rate;
         telemetry.underruns = buffer.underruns;
@@ -520,6 +535,7 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
   } catch (...) {
     monitoring = false;
     monitor.join();
+    reporter.join();
     try { routing.restore(); } catch (const std::exception& error) { std::cerr << error.what() << std::endl; }
     capture->Stop();
     render->Stop();
@@ -527,6 +543,7 @@ void runAudio(IMMDeviceEnumerator* devices, IMMDevice* input, IMMDevice* output,
   }
   monitoring = false;
   monitor.join();
+  reporter.join();
   routing.restore();
   capture->Stop();
   render->Stop();
