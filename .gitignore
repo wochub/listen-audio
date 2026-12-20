@@ -1,0 +1,16 @@
+*.exe
+*.obj
+*.log
+*.tlog
+*.lastbuildstate
+*.idb
+*.pdb
+*.lib
+*.exp
+*.ilk
+*.db
+lib/
+**/Release*/
+**/Debug*/
+verification/
+tracker/native/check-routes.txt

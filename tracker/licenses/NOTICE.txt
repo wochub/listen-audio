@@ -1,0 +1,16 @@
+ListenAudio processor
+Copyright (C) 2025 FxSound LLC and contributors for FxSound DSP.
+Copyright (c) 2026 wochub for the Windows audio bridge and its changes.
+License: GNU Affero General Public License, version 3 or later.
+Upstream: https://github.com/fxsound2/fxsound-app
+Upstream commit: 4383180e02ff435d191f71220e8da41f9fa06951
+
+The included DSP and support source preserve upstream notices. Local DSP
+changes initialize the preset-list pointer and replace release-build modal
+errors with debug logging. The audio bridge, buffering and preset are the
+same source shipped with Listen 1.4.1. The independent visualizer is outside
+this processor repository and has no role in processing audio.
+
+The unmodified FxSound Audio Enhancer driver 14.1.0.0 has its own source
+archive, FxSound-driver-source.zip, and notices under fxsound-driver.
+Upstream: https://github.com/fxsound2/fxsound-driver/tree/v14.1.0.0
